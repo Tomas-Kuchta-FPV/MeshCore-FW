@@ -25,6 +25,7 @@ public:
       delete display;
     }
   }
+  bool isLandscape() const override { return true; }
   bool begin();
   bool isOn() override { return _isOn; }
   bool isEink() override { return true; }

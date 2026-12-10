@@ -90,9 +90,9 @@ public:
   int valCol()               const { return width() - getCharWidth() * 8; }
   // true only on landscape e-ink; use instead of comparing pixel counts or getLineHeight()
 #ifdef EINK_DISPLAY_MODEL
-  bool isLandscape()         const { return width() >= height(); }
+  virtual bool isLandscape() const { return width() >= height(); }
 #else
-  bool isLandscape()         const { return false; }
+  virtual bool isLandscape() const { return false; }
 #endif
   // How many panel pixels draw one layout pixel: 2 where a driver doubles
   // everything (landscape e-ink without its large font), else 1.

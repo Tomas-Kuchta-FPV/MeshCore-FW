@@ -66,6 +66,12 @@ Fn shortcuts.
 
 ## E-ink
 
+The Heltec Wireless Paper is also supported by the Solo UI. Its 250 × 122
+landscape display is driven by the E213 e-ink driver; use the board's PRG
+button for the [one-button controls](./one-button.md). Build
+`Heltec_Wireless_Paper_companion_solo_dual` for BLE and USB companion
+connections.
+
 The e-ink Wio Tracker L1 comes in four builds, one per screen and
 orientation, since every screen is laid out for one shape:
 
