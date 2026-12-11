@@ -785,6 +785,7 @@ class MsgPreviewScreen : public UIScreen {
   #define MAX_UNREAD_MSGS   32
   int num_unread;
   int head = MAX_UNREAD_MSGS - 1; // index of latest unread message
+  bool has_preview = false;
   MsgEntry unread[MAX_UNREAD_MSGS];
 
 public:
@@ -793,24 +794,86 @@ public:
   void addPreview(uint8_t path_count, const char* from_name, const char* msg) {
     head = (head + 1) % MAX_UNREAD_MSGS;
     if (num_unread < MAX_UNREAD_MSGS) num_unread++;
+    has_preview = true;
 
     auto p = &unread[head];
     p->timestamp = _rtc->getCurrentTime();
+#ifdef UI_CHANNEL_MESSAGES_ONLY
+    snprintf(p->origin, sizeof(p->origin), "%s:", from_name);
+#else
     if (path_count == 0xFF) {
       snprintf(p->origin, sizeof(p->origin), "(D) %s:", from_name);
     } else {
       snprintf(p->origin, sizeof(p->origin), "(%d) %s:", (uint32_t) path_count, from_name);
     }
+#endif
     StrHelper::strncpy(p->msg, msg, sizeof(p->msg));
   }
 
   int render(DisplayDriver& display) override {
+#ifdef UI_CHANNEL_MESSAGES_ONLY
+    display.setCursor(0, 0);
+    display.setTextSize(1);
+    display.setColor(UIColor::corp_blue);
+    display.print("Latest channel messages");
+    display.drawRect(0, 11, display.width(), 1);
+
+    if (!has_preview) {
+      display.setCursor(0, 25);
+      display.setColor(UIColor::primary_txt);
+      display.print("Waiting for channel messages");
+      return 10000;
+    }
+
+    const int visible_messages = 3;
+    const int row_height = 36;
+    for (int row = 0; row < visible_messages && row < num_unread; row++) {
+      const int idx = (head + MAX_UNREAD_MSGS - row) % MAX_UNREAD_MSGS;
+      const auto& p = unread[idx];
+      const int y = 14 + row * row_height;
+      char filtered_origin[sizeof(p.origin)];
+      char filtered_msg[sizeof(p.msg)];
+      char age[16];
+      const int secs = _rtc->getCurrentTime() - p.timestamp;
+
+      if (secs < 60) {
+        snprintf(age, sizeof(age), "%ds", (secs / 5) * 5);
+      } else if (secs < 60 * 60) {
+        snprintf(age, sizeof(age), "%dm", secs / 60);
+      } else {
+        snprintf(age, sizeof(age), "%dh", secs / (60 * 60));
+      }
+
+      display.translateUTF8ToBlocks(filtered_origin, p.origin, sizeof(filtered_origin));
+      display.setColor(UIColor::secondary_txt);
+      display.drawTextEllipsized(0, y, display.width() - display.getTextWidth(age) - 4, filtered_origin);
+      display.setCursor(display.width() - display.getTextWidth(age) - 2, y);
+      display.print(age);
+
+      display.translateUTF8ToBlocks(filtered_msg, p.msg, sizeof(filtered_msg));
+      display.setColor(UIColor::primary_txt);
+      display.drawTextEllipsized(0, y + 11, display.width() - 4, filtered_msg);
+      if (row + 1 < visible_messages && row + 1 < num_unread) {
+        display.drawRect(0, y + row_height - 2, display.width(), 1);
+      }
+    }
+    return 5000;
+#else
     char tmp[16];
     display.setCursor(0, 0);
     display.setTextSize(1);
     display.setColor(UIColor::corp_blue);
     sprintf(tmp, "Unread: %d", num_unread);
     display.print(tmp);
+
+    display.drawRect(0, 11, display.width(), 1);  // horiz line
+
+    if (!has_preview) {
+      display.setCursor(0, 25);
+      display.setColor(UIColor::primary_txt);
+      display.print("Waiting for channel messages");
+      return display.isEink() ? 10000 : 1000;
+    }
 
     auto p = &unread[head];
 
@@ -825,8 +888,6 @@ public:
     display.setCursor(display.width() - display.getTextWidth(tmp) - 2, 0);
     display.print(tmp);
 
-    display.drawRect(0, 11, display.width(), 1);  // horiz line
-
     display.setCursor(0, 14);
     display.setColor(UIColor::secondary_txt);
     char filtered_origin[sizeof(p->origin)];
@@ -840,9 +901,13 @@ public:
     display.printWordWrap(filtered_msg, display.width());
 
     return display.isEink() ? 10000 : 1000; // 10 s for eink
+#endif
   }
 
   bool handleInput(char c) override {
+#ifdef UI_CHANNEL_MESSAGES_ONLY
+    return true;
+#else
     if (c == KEY_NEXT || c == KEY_RIGHT) {
       head = (head + MAX_UNREAD_MSGS - 1) % MAX_UNREAD_MSGS;
       num_unread--;
@@ -857,6 +922,7 @@ public:
       return true;
     }
     return false;
+#endif
   }
 };
 
@@ -903,7 +969,11 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   splash = new SplashScreen(this, ver, build_date);
   home = new HomeScreen(this, &rtc_clock, sensors, node_prefs);
   msg_preview = new MsgPreviewScreen(this, &rtc_clock);
+#ifdef UI_STARTUP_MSG_PREVIEW
+  setCurrScreen(msg_preview);
+#else
   setCurrScreen(splash);
+#endif
 }
 
 void UITask::showAlert(const char* text, int duration_millis) {
@@ -943,6 +1013,9 @@ switch(t){
 void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t txt_type, uint32_t sender_timestamp, const char* text) {
   // we only want to show text messages on display, not cli data
   if (!(txt_type == TXT_TYPE_PLAIN || txt_type == TXT_TYPE_SIGNED_PLAIN)) return;
+#ifdef UI_CHANNEL_MESSAGES_ONLY
+  return;
+#endif
 
   uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
   ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, from.name, text);
@@ -988,9 +1061,11 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
 
 void UITask::onQueueSizeChanged(int msgcount) {
   _msgcount = msgcount;
+#ifndef UI_STARTUP_MSG_PREVIEW
   if (msgcount == 0) {
     gotoHomeScreen();
   }
+#endif
 }
 
 void UITask::onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path_len, const uint8_t* path) {
@@ -1237,6 +1312,7 @@ void UITask::loop() {
       }
       _display->endFrame();
     }
+#ifndef UI_STARTUP_MSG_PREVIEW
     if (_node_prefs->ui_auto_off_delay > 0) {
 #ifdef KEEP_DISPLAY_ON_USB
       // Opt-in: refresh the auto-off deadline while externally powered, so the
@@ -1258,6 +1334,7 @@ void UITask::loop() {
         }
       }
     }
+#endif
   }
 
 #ifdef PIN_VIBRATION
