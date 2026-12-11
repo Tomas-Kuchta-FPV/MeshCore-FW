@@ -786,6 +786,10 @@ class MsgPreviewScreen : public UIScreen {
   int num_unread;
   int head = MAX_UNREAD_MSGS - 1; // index of latest unread message
   bool has_preview = false;
+#ifdef UI_CHANNEL_MESSAGES_ONLY
+  bool flash_latest = false;
+  uint8_t flash_frames_left = 0;
+#endif
   MsgEntry unread[MAX_UNREAD_MSGS];
 
 public:
@@ -795,6 +799,10 @@ public:
     head = (head + 1) % MAX_UNREAD_MSGS;
     if (num_unread < MAX_UNREAD_MSGS) num_unread++;
     has_preview = true;
+#ifdef UI_CHANNEL_MESSAGES_ONLY
+    flash_latest = true;
+    flash_frames_left = 4;
+#endif
 
     auto p = &unread[head];
     p->timestamp = _rtc->getCurrentTime();
@@ -831,6 +839,7 @@ public:
       const int idx = (head + MAX_UNREAD_MSGS - row) % MAX_UNREAD_MSGS;
       const auto& p = unread[idx];
       const int y = 14 + row * row_height;
+      const bool highlighted = row == 0 && flash_latest;
       char filtered_origin[sizeof(p.origin)];
       char filtered_msg[sizeof(p.msg)];
       char age[16];
@@ -844,19 +853,34 @@ public:
         snprintf(age, sizeof(age), "%dh", secs / (60 * 60));
       }
 
+      if (highlighted) {
+        display.setColor(UIColor::primary_txt);
+        display.fillRect(0, y - 2, display.width(), row_height - 4);
+      }
+
       display.translateUTF8ToBlocks(filtered_origin, p.origin, sizeof(filtered_origin));
-      display.setColor(UIColor::secondary_txt);
+      display.setColor(highlighted ? UIColor::window_bkg : UIColor::secondary_txt);
       display.drawTextEllipsized(0, y, display.width() - display.getTextWidth(age) - 4, filtered_origin);
       display.setCursor(display.width() - display.getTextWidth(age) - 2, y);
       display.print(age);
 
       display.translateUTF8ToBlocks(filtered_msg, p.msg, sizeof(filtered_msg));
-      display.setColor(UIColor::primary_txt);
+      display.setColor(highlighted ? UIColor::window_bkg : UIColor::primary_txt);
       display.drawTextEllipsized(0, y + 11, display.width() - 4, filtered_msg);
       if (row + 1 < visible_messages && row + 1 < num_unread) {
         display.drawRect(0, y + row_height - 2, display.width(), 1);
       }
     }
+#ifdef UI_CHANNEL_MESSAGES_ONLY
+    if (flash_frames_left > 0) {
+      flash_frames_left--;
+      if (flash_frames_left > 0) {
+        flash_latest = !flash_latest;
+        return 750;
+      }
+      flash_latest = false;
+    }
+#endif
     return 5000;
 #else
     char tmp[16];
